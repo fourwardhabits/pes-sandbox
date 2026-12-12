@@ -53,3 +53,11 @@ Run native and PES on the matrix; run the relay arm only on Task B plus cases 1 
 - Remove or shorten a skill (or a standing instruction) that is never activated correctly, is repeatedly activated unnecessarily,
   duplicates `AGENTS.md`, or adds context without a measured benefit. Re-check after model changes: a skill that stops adding value is removed.
 - Changes to skills, `AGENTS.md` or `CLAUDE.md` go through a normal PR and the gate; removal is a founder decision.
+
+## Controlled comparisons (smallest set)
+- **With vs without a skill:** run case 1 (Task B, `tdd`) twice from the same base SHA with the same model: once as is, once with
+  `tdd` withheld (`Skill(tdd)` added to the run's deny list for that run only). Score both with the Task B rubric plus tokens/turns.
+  Keep `tdd` only if the with-skill run scores higher on tests/maintainability or needs fewer repairs at a similar cost.
+- **Standing-instruction trim:** run Task A once with the pre-trim `CLAUDE.md`+`AGENTS.md` (362 words, commit 25b7573) and once with the
+  trimmed pair (336 words, commit 53f5e5e). Keep the trim only if it scores at least as well (rubric, scope discipline, founder effort)
+  with no rise in turns/tokens; otherwise revert. Record both results.
