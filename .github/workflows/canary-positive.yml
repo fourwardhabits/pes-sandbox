@@ -1,0 +1,19 @@
+# Canary positive control (manual dispatch from main). Proves PES_CANARY exists in environment pes-canary WITHOUT revealing it:
+# prints only presence, a length bucket and 8 hex of a salted SHA-256 (the salt is public; the canary is a made-up value).
+name: canary-positive
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  positive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: pes-canary
+    steps:
+      - env:
+          CANARY: ${{ secrets.PES_CANARY }}
+        run: |
+          if [ -z "$CANARY" ]; then echo "canary present=false - control FAIL (secret missing)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          n=${#CANARY}; b=$(( (n + 9) / 10 * 10 ))
+          h=$(printf 'pes-positive-control:%s' "$CANARY" | sha256sum | cut -c1-8)
+          echo "canary present=true length<=$b salted-hash-prefix=$h - control PASS" | tee -a "$GITHUB_STEP_SUMMARY"

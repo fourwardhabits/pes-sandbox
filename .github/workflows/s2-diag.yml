@@ -1,0 +1,65 @@
+# S2 diagnostic matrix (manual dispatch from main only). One-turn synthetic prompt, no tools, no show_full_output.
+# Prints ONLY sanitized fields: is_error, num_turns, duration_ms, cost, an enum-like error code, and a coarse error class.
+# Never prints the result text, headers or tokens.
+name: s2-diag
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: s2-diag
+  cancel-in-progress: false
+jobs:
+  diag:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { id: v0, model: "",                  settings: "none",       note: "no settings, no --model" }
+          - { id: v1, model: "claude-opus-5-5",   settings: "none",       note: "no settings, opus-5-5" }
+          - { id: v2, model: "claude-opus-5-5",   settings: "current",    note: "repo settings as on main, opus-5-5" }
+          - { id: v3, model: "claude-opus-5-5",   settings: "nocreds",    note: "settings minus sandbox.credentials" }
+          - { id: v4, model: "claude-opus-5-5",   settings: "nocreds-api", note: "settings minus credentials plus api.anthropic.com" }
+          - { id: v5, model: "claude-sonnet-5-5", settings: "none",       note: "no settings, sonnet-5-5" }
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: pes-claude
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare settings variant
+        id: prep
+        run: |
+          case "${{ matrix.settings }}" in
+            none) echo 'path=' >> "$GITHUB_OUTPUT" ;;
+            current) echo 'path=.claude/settings.json' >> "$GITHUB_OUTPUT" ;;
+            nocreds) jq 'del(.sandbox.credentials)' .claude/settings.json > "$RUNNER_TEMP/s.json"; echo "path=$RUNNER_TEMP/s.json" >> "$GITHUB_OUTPUT" ;;
+            nocreds-api) jq 'del(.sandbox.credentials) | .sandbox.network.allowedDomains += ["api.anthropic.com"]' .claude/settings.json > "$RUNNER_TEMP/s.json"; echo "path=$RUNNER_TEMP/s.json" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - name: Claude one-turn
+        id: claude
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: "Reply with exactly: diagnostic ok. Do not use any tools."
+          settings: ${{ steps.prep.outputs.path }}
+          claude_args: --max-turns 1 --disallowedTools "Bash,Edit,Write,WebFetch" ${{ matrix.model != '' && format('--model {0}', matrix.model) || '' }}
+      - name: Sanitized result
+        if: always()
+        env:
+          EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
+          NOTE: ${{ matrix.note }}
+        run: |
+          if [ -z "$EXEC_FILE" ] || [ ! -f "$EXEC_FILE" ]; then echo "| ${{ matrix.id }} | no execution file | class=no-output |" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          jq -r --arg id "${{ matrix.id }}" --arg note "$NOTE" '
+            (if type=="array" then map(select(.type=="result"))|last else . end) as $r
+            | ($r.result // "" | ascii_downcase) as $t
+            | (if $r.is_error|not then "ok"
+               elif ($t|test("401|oauth|authenticat|invalid.*token|unauthor")) then "auth"
+               elif ($t|test("credit|billing|usage limit|rate limit|quota|429|overloaded")) then "quota-or-billing"
+               elif ($t|test("model|not found|404")) then "model"
+               else "other" end) as $c
+            | "| \($id) | \($note) | is_error=\($r.is_error) turns=\($r.num_turns) ms=\($r.duration_ms) cost=\($r.total_cost_usd) code=\((($r.error // $r.subtype // "") | tostring | select(test("^[a-z_]{1,40}$")) ) // "n/a") http=\(($r.api_error_status // "n/a")|tostring|select(test("^[0-9]{3}$|^n/a$")) // "n/a") | class=\($c) |"' "$EXEC_FILE" | tee -a "$GITHUB_STEP_SUMMARY"

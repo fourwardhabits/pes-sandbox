@@ -1,0 +1,13 @@
+# pull_request_target startup_failure diagnostics (a = minimal, b = pes-gate header: permissions + concurrency + if).
+# Both jobs are skipped unless the PR title starts with [ptdiag]. A startup_failure here is independent of the job body.
+name: ptdiag-a
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+jobs:
+  a:
+    if: startsWith(github.event.pull_request.title, '[ptdiag]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo minimal pull_request_target ok

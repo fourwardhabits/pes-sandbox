@@ -1,0 +1,20 @@
+name: ptdiag-b
+on:
+  pull_request_target:
+    types: [opened, edited, labeled, unlabeled, synchronize, reopened, ready_for_review, converted_to_draft]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: write
+concurrency:
+  group: ptdiag-b-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+jobs:
+  b:
+    if: startsWith(github.event.pull_request.title, '[ptdiag]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    environment: pes-verifier
+    steps:
+      - run: echo header-equivalent pull_request_target ok
