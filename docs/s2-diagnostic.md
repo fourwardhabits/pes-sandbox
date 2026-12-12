@@ -30,3 +30,6 @@ Only `scripts/s2-sanitize.mjs` output is published: variant, versions, configure
 
 ## Related upstream issues
 anthropics/claude-code-action #2047, #2134 (billing/entrypoint), #1613, #1614 (OAuth 401), #1759, #1720, #880 (sanitization hides cause).
+
+## Operational note (2026-12-12)
+Head 7b640f5b was refreshed with this docs-only commit: its pes-gate check was filed in a pre-policy pull_request_target suite that ended startup_failure and cannot be re-run, so the merge box treated pes-gate as not reported. See HANDOFF (PR #9 probe).
