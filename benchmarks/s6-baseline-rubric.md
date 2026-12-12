@@ -27,3 +27,8 @@ Order: alternate which arm goes first if repeated; reset to base SHA between arm
 - A fast-lane change (Task A) must not take more founder time under PES than baseline.
 
 Single-sample caveat: one pair of runs is indicative only; report it as such.
+
+## Skill selection and context efficiency (addendum)
+See `benchmarks/skill-eval-addendum.md`: activation matrix (7 cases), evidence fields (observable vs self-report),
+scoring additions (activation accuracy, unnecessary work, tokens) and the skill retention/removal rule.
+Arms: native model, relay-mediated status quo, PES.
