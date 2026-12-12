@@ -1,0 +1,46 @@
+# pes-gate: trusted policy evaluation. Runs ONLY default-branch code:
+#   pull_request_target, issue_comment and workflow_run all use the default-branch workflow.
+# It never checks out or executes candidate code; it reads the GitHub API and posts a
+# "pes-gate" check run on the PR head SHA with GITHUB_TOKEN (expected source: GitHub Actions).
+name: pes-gate
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
+  issue_comment:
+    types: [created, edited]
+  workflow_run:
+    workflows: [ci, review-relay]
+    types: [completed]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: write
+concurrency:
+  group: pes-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+jobs:
+  evaluate:
+    name: pes-gate-evaluate
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out trusted policy from the default branch only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/pes-gate
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Evaluate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PES_PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
+          PES_FOUNDER_LOGIN: ${{ vars.PES_FOUNDER_LOGIN }}
+          PES_AGENT_LOGINS: ${{ vars.PES_AGENT_LOGINS }}
+          PES_CODEX_LOGINS: ${{ vars.PES_CODEX_LOGINS }}
+          PES_POST_CHECK: "1"
+        run: node .github/pes-gate/gate.mjs

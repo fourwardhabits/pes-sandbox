@@ -1,0 +1,33 @@
+{
+  "name": "pes-sandbox-fixture",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Synthetic PES proof-of-concept fixture (Mahjong-like hand scorer). Synthetic data only; not authoritative Mahjong rules.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"tests/**/*.test.ts\" \"tests/**/*.test.mjs\"",
+    "test:affected": "node scripts/affected.mjs --run",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:skills": "node scripts/validate-skills.mjs",
+    "check": "npm run typecheck && npm run check:boundaries && npm run check:skills && npm test",
+    "build:web": "node build.mjs && node scripts/build-web.mjs",
+    "android:sync": "npm run build:web && cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew --no-daemon assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.1.1",
+    "@capacitor/cli": "9.1.1",
+    "@capacitor/core": "9.1.1",
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

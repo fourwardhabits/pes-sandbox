@@ -1,0 +1,38 @@
+name: PES task (fast / standard / exploration / high-risk / incident)
+description: Compact authorized task contract. Direct-lane work needs no issue; use the PR description.
+title: "[task] "
+labels: ["pes:proposed"]
+body:
+  - type: textarea
+    id: objective
+    attributes: { label: Objective, description: "What outcome, for whom." }
+    validations: { required: true }
+  - type: textarea
+    id: scope
+    attributes: { label: Scope and non-goals }
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes: { label: Acceptance criteria, description: "Observable, testable. One per line." }
+    validations: { required: true }
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk tier
+      description: "By behavior, blast radius, uncertainty and reversibility, not diff size. Apply the matching risk:* label."
+      options: [fast, standard, exploration, high-risk, incident]
+    validations: { required: true }
+  - type: input
+    id: base
+    attributes: { label: Base revision, placeholder: "main @ <sha>" }
+    validations: { required: true }
+  - type: input
+    id: contract
+    attributes: { label: Contract revision, placeholder: "r1 (bump on any change to scope or criteria)" }
+    validations: { required: true }
+  - type: input
+    id: model
+    attributes: { label: Authorized model configuration, value: "claude-opus-5-5 (effort: provider default; not independently verifiable)" }
+  - type: textarea
+    id: verification
+    attributes: { label: Relevant verification and resource boundaries, value: "Diff-scoped CI (scripts/affected.mjs). Fast <=25 min, standard <=60 min. Max 2 repair cycles." }

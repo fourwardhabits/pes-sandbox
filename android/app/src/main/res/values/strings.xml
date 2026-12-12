@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PES Fixture</string>
+    <string name="title_activity_main">PES Fixture</string>
+    <string name="package_name">invalid.pes.sandbox.fixture</string>
+    <string name="custom_url_scheme">invalid.pes.sandbox.fixture</string>
+</resources>

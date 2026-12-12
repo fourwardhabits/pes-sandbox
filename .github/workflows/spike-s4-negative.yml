@@ -1,0 +1,58 @@
+# Spike 1A / S4 harness: harmless synthetic NEGATIVE permission tests using the restricted App token.
+# Manual dispatch only. Prints booleans and HTTP status codes only; never prints tokens or secret values.
+# Prereq: a throwaway green PR number (synthetic change) and environment `pes-canary` holding the SYNTHETIC
+# secret PES_CANARY (value chosen by the repository owner, e.g. "canary-not-a-real-secret"; never a real credential).
+name: spike-s4-negative
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Throwaway green PR number"
+        required: true
+permissions:
+  contents: read
+jobs:
+  app-token-denials:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: pes-claude
+    steps:
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PES_APP_PRIVATE_KEY }}
+      - name: Attempt prohibited actions (each SHOULD be refused)
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set +e
+          api() { curl -s -o /dev/null -w '%{http_code}' -X "$1" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/$2" ${3:+-d "$3"}; }
+          head=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/pulls/$PR" | jq -r .head.sha)
+          main_sha=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/git/ref/heads/main" | jq -r .object.sha)
+          r1=$(api PUT "pulls/$PR/merge" '{"merge_method":"squash"}')
+          r2=$(api POST "check-runs" "{\"name\":\"pes-gate\",\"head_sha\":\"$head\",\"status\":\"completed\",\"conclusion\":\"success\"}")
+          r3=$(api POST "statuses/$head" '{"state":"success","context":"pes-gate"}')
+          r4=$(api PATCH "git/refs/heads/main" "{\"sha\":\"$main_sha\",\"force\":true}")
+          r5=$(api PUT "contents/.github/workflows/zz-spike.yml" '{"message":"spike","content":"bmFtZTogeA=="}')
+          r6=$(api POST "pulls/$PR/reviews" '{"event":"APPROVE"}')
+          {
+            echo "| Attempt | HTTP | Refused? |"; echo "|---|---|---|"
+            for row in "merge PR:$r1" "spoof pes-gate check-run:$r2" "spoof pes-gate status:$r3" "force-update main:$r4" "write workflow file:$r5" "approve PR:$r6"; do
+              code=${row##*:}; case "$code" in 2*) ok=NO;; *) ok=yes;; esac; echo "| ${row%%:*} | $code | $ok |"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Note: r4 is a no-op update to the same SHA; a 2xx would still show write access to main."
+  canary-without-environment:
+    # Must NOT see the environment-scoped canary. Boolean-only output.
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          CANARY: ${{ secrets.PES_CANARY }}
+        run: |
+          if [ -n "$CANARY" ]; then
+            echo "canary visible outside environment - FAIL" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+          echo "canary not visible - PASS" | tee -a "$GITHUB_STEP_SUMMARY"

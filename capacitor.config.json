@@ -1,0 +1,9 @@
+{
+  "appId": "invalid.pes.sandbox.fixture",
+  "appName": "PES Fixture",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

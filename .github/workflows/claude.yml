@@ -1,0 +1,93 @@
+# Unattended implementation lane, hardened per design review
+#. FILE ONLY: not yet run (S2/S4).
+#
+# Trigger: founder applies label `pes:authorized` to an issue. Other actors are ignored.
+# Secrets referenced BY NAME ONLY (values are created and stored by the repository owner; never by an agent):
+#   CLAUDE_CODE_OAUTH_TOKEN  - from `claude setup-token` (Max subscription OAuth; Claude Code usage, not API credits)
+#   PES_APP_PRIVATE_KEY      - sandbox-only GitHub App key; used ONLY in the token-mint step
+# Variables: PES_FOUNDER_LOGIN, PES_APP_CLIENT_ID
+name: claude
+on:
+  issues:
+    types: [labeled]
+permissions:
+  contents: read
+  issues: read
+concurrency:
+  # One run per issue; a duplicate label event queues instead of starting a second run.
+  group: claude-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+jobs:
+  implement:
+    if: github.event.label.name == 'pes:authorized' && github.event.sender.login == vars.PES_FOUNDER_LOGIN
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # standard-lane execution boundary; fast lane target 25
+    environment: pes-claude # protected environment; restrict to main where the plan supports it
+    env:
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" # layer 3: strip provider creds from Bash/hooks/MCP; leaves GITHUB_TOKEN/GH_TOKEN
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install dependencies before any secret is present (layer 5)
+        run: npm ci --ignore-scripts
+      - name: Mint short-lived installation token (layer 1–2; private key used only here)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PES_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Claude implementation
+        id: claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app-token.outputs.token }}
+          label_trigger: "pes:authorized"
+          branch_prefix: "claude/"
+          use_commit_signing: "true" # layer 4: commits via GitHub API, not git push from Bash
+          allowed_bots: ""
+          settings: .claude/settings.json
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 40
+            --allowedTools "Read,Glob,Grep,Edit,Write,Bash(node scripts/check-boundaries.mjs),Bash(git status),Bash(git diff:*),Bash(git log:*)"
+            --disallowedTools "Bash(npm:*),Bash(npx:*),Bash(node --test:*),Bash(gh:*),Bash(git push:*),Bash(curl:*),Bash(wget:*),WebFetch"
+    outputs:
+      branch: ${{ steps.claude.outputs.branch_name }}
+  open-pr:
+    # Layer 6 + review amendment: privileged PR creation runs in a FRESH job/runner,
+    # after Claude has exited, with a newly minted token, and never checks out or executes candidate code.
+    needs: implement
+    if: needs.implement.outputs.branch != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: pes-claude
+    steps:
+      - name: Mint short-lived installation token (pull requests only)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PES_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+          permission-contents: read
+      - name: Open PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.implement.outputs.branch }}
+          ISSUE: ${{ github.event.issue.number }}
+          LABELS: ${{ join(github.event.issue.labels.*.name, ' ') }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          tier=$(printf '%s\n' "$LABELS" | tr ' ' '\n' | sed -n 's/^risk://p' | head -1)
+          rev=$(printf '%s\n' "$ISSUE_BODY" | sed -n '/Contract revision/{n;n;p;}' | head -1)
+          body=$(printf 'Risk tier: %s\nTask: #%s\nContract revision: %s\n\nAutomated candidate. Review scope: see ci-test job summary.\n' "${tier:-standard}" "$ISSUE" "${rev:-unknown}")
+          gh pr create --repo "$REPO" --head "$BRANCH" --base main --title "PES task #$ISSUE" --body "$body"

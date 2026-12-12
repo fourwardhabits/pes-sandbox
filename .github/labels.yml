@@ -1,0 +1,10 @@
+# Label configuration (apply after the repo is created; see scripts/bootstrap-repo.sh). Labels are projections, not security authority.
+- { name: "pes:proposed",     color: "c5def5", description: "Task drafted, not yet authorized" }
+- { name: "pes:authorized",   color: "0e8a16", description: "Founder-authorized for unattended execution (claude.yml checks sender)" }
+- { name: "pes:cancelled",    color: "b60205", description: "Authorization withdrawn; blocks integration" }
+- { name: "pes:architecture", color: "5319e7", description: "Requires an ADR" }
+- { name: "risk:fast",        color: "bfdadc", description: "Contained unattended fix" }
+- { name: "risk:standard",    color: "1d76db", description: "Functional change with defined scope" }
+- { name: "risk:exploration", color: "d4c5f9", description: "Material creative or architectural uncertainty" }
+- { name: "risk:high-risk",   color: "d93f0b", description: "Security, auth, migrations, consequential" }
+- { name: "risk:incident",    color: "e11d21", description: "Development or operational failure" }

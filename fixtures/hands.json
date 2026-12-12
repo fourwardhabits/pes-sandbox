@@ -1,0 +1,35 @@
+[
+  {
+    "id": "synthetic-chicken",
+    "melds": [
+      { "type": "chow", "tiles": "1b2b3b" },
+      { "type": "chow", "tiles": "4c5c6c" },
+      { "type": "pung", "tiles": "7d7d7d" },
+      { "type": "pung", "tiles": "EEE" }
+    ],
+    "pair": "9c9c",
+    "expectedTotal": 0
+  },
+  {
+    "id": "synthetic-one-suit",
+    "melds": [
+      { "type": "chow", "tiles": "1b2b3b" },
+      { "type": "chow", "tiles": "4b5b6b" },
+      { "type": "pung", "tiles": "7b7b7b" },
+      { "type": "kong", "tiles": "9b9b9b9b" }
+    ],
+    "pair": "2b2b",
+    "expectedTotal": 7
+  },
+  {
+    "id": "synthetic-one-dragon",
+    "melds": [
+      { "type": "chow", "tiles": "1b2b3b" },
+      { "type": "chow", "tiles": "4c5c6c" },
+      { "type": "chow", "tiles": "6d7d8d" },
+      { "type": "pung", "tiles": "RRR" }
+    ],
+    "pair": "SS",
+    "expectedTotal": 1
+  }
+]

@@ -1,0 +1,14 @@
+# Zero-permission relay. pull_request_review runs workflow code from the PR merge ref
+# (candidate-modifiable), so it does NOTHING except exist; pes-gate re-evaluates via
+# workflow_run, which always runs the default-branch definition.
+name: review-relay
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+permissions: {}
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "review event for PR ${{ github.event.pull_request.number }} at ${{ github.event.review.commit_id }}"
