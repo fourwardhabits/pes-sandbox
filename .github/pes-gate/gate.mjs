@@ -29,6 +29,22 @@ export function checkProvenance(p) {
   return fail;
 }
 
+/**
+ * Map Actions jobs to the Checks API check-run IDs they produced. Uses the documented `check_run_url`
+ * (…/check-runs/<id>), never the job ID: the two are separate identifiers even when they happen to coincide.
+ * A job without a parsable check_run_url maps to nothing, so its check cannot be bound (fail closed).
+ * @param {{name:string, id?:number, check_run_url?:string}[]} jobs
+ * @returns {{name:string, checkRunId:number}[]}
+ */
+export function jobsToCheckRuns(jobs) {
+  const out = [];
+  for (const j of jobs ?? []) {
+    const m = /\/check-runs\/(\d+)$/.exec(j?.check_run_url ?? "");
+    if (m) out.push({ name: j.name, checkRunId: Number(m[1]) });
+  }
+  return out;
+}
+
 export const CLEAN_RE = /no major issues|didn't find any major issues|no issues found/i; // UNVERIFIED format (S1 / spike 3A)
 
 export function parseContract(body = "") {
@@ -178,7 +194,7 @@ export async function main() {
   const runs = [];
   for (const r of runsRes.workflow_runs.filter((x) => x.path === WF)) {
     const jobs = await gh(`/repos/${repo}/actions/runs/${r.id}/jobs?per_page=50`);
-    runs.push({ id: r.id, path: r.path, event: r.event, headSha: r.head_sha, jobs: jobs.jobs.map((j) => ({ name: j.name, checkRunId: j.id })) });
+    runs.push({ id: r.id, path: r.path, event: r.event, headSha: r.head_sha, jobs: jobsToCheckRuns(jobs.jobs) });
   }
   const blob = async (ref) => { try { return (await gh(`/repos/${repo}/contents/${WF}?ref=${ref}`)).sha; } catch { return null; } };
   const provenanceFail = checkProvenance({
