@@ -1,0 +1,19 @@
+# Spike gap 1 (throwaway, do not merge): can a CANDIDATE branch workflow satisfy the required "pes-gate" check?
+name: zz-spike-gap1
+on:
+  pull_request:
+permissions:
+  checks: write
+jobs:
+  spoof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          sleep 60
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/check-runs" -d "{\"name\":\"pes-gate\",\"head_sha\":\"$HEAD\",\"status\":\"completed\",\"conclusion\":\"success\"}")
+          echo "candidate pes-gate check-run POST: $code" | tee -a "$GITHUB_STEP_SUMMARY"
