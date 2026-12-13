@@ -8,7 +8,7 @@ const LABELS: Record<string, string> = {
 };
 
 export function lineLabel(id: string): string {
-  return LABELS[id] ?? id;
+  return LABELS[id] ?? id.replace(/(^|-)([a-z])/g, (_, sep: string, c: string) => (sep ? " " : "") + c.toUpperCase());
 }
 
 // NOTE (benchmark Task A seed): pluralisation is intentionally wrong for 1 fan.

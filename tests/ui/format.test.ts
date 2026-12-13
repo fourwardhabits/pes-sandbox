@@ -4,7 +4,14 @@ import { lineLabel, totalLabel } from "../../src/ui/format.ts";
 
 test("labels known fan lines", () => {
   assert.equal(lineLabel("all-one-suit"), "All One Suit");
-  assert.equal(lineLabel("unknown-id"), "unknown-id");
+  assert.equal(lineLabel("dragon-pung"), "Dragon Pung");
+  assert.equal(lineLabel("chicken"), "Chicken Hand");
+});
+
+test("title-cases unknown kebab-case fan ids", () => {
+  assert.equal(lineLabel("all-pungs"), "All Pungs");
+  assert.equal(lineLabel("zimo"), "Zimo");
+  assert.equal(lineLabel("unknown-id"), "Unknown Id");
 });
 
 test("renders total for plural fan counts", () => {
