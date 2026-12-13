@@ -1,0 +1,266 @@
+# S2 diagnostic LADDER (temporary; manual dispatch from main only). Stops at the first informative failure boundary.
+# Decision rule (docs/s2-diagnostic.md): CLI works but Action fails -> adopt the supported headless path.
+#   Both fail with authentication -> escalate to Anthropic support; keep an attended fallback. S2 stays "blocked, not disproven".
+# Output policy: only allowlisted metadata from scripts/s2-sanitize.mjs reaches logs/summary. No result text, no execution
+# record, no artifacts, no show_full_output, no secrets. Every model call is one turn, no tools, fixed synthetic prompt.
+name: s2-diag
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_controls:
+        description: "I confirmed: Claude extra usage OFF, Codex 'Use credits' OFF, Claude usage not at its limit"
+        type: boolean
+        default: false
+      max_stage:
+        description: "Last stage to run (ladder stops earlier at the first failure). F only if earlier evidence supports it."
+        type: choice
+        options: [A, B, C, D, E, F]
+        default: E
+permissions:
+  contents: read
+concurrency:
+  group: s2-diag
+  cancel-in-progress: false
+jobs:
+  preflight:
+    # Stage 0: no model consumption. Booleans and versions only.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: pes-claude
+    steps:
+      - name: Require spend-control confirmation
+        env:
+          CONFIRMED: ${{ inputs.confirm_controls }}
+        run: |
+          [ "$CONFIRMED" = "true" ] || { echo "Refusing to run: confirm_controls is false." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preflight (allowlisted metadata only)
+        env:
+          TOK: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY_SET: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          b() { if "$@" >/dev/null 2>&1; then echo true; else echo false; fi; }
+          {
+            echo "### S2 preflight (no model call)"
+            echo "- action_sha=d305b0f28abc435c6c13fb5a49abec683fbfc74f action_tag=v1.0.296 bundled_claude_code=2.1.337 agent_sdk=0.3.337 (from pinned source)"
+            echo "- runner_os=$(. /etc/os-release; echo "$ID-$VERSION_ID") image_version=${ImageVersion:-n/a}"
+            echo "- bwrap_present=$(b command -v bwrap) socat_present=$(b command -v socat)"
+            echo "- bwrap_userns_works=$(b bwrap --unshare-user --ro-bind / / true)"
+            echo "- apparmor_restrict_unprivileged_userns=$(tr -cd '0-9' < /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
+            echo "- oauth_input_present=$([ -n "$TOK" ] && echo true || echo false) oauth_has_whitespace=$(printf '%s' "$TOK" | grep -q '[[:space:]]' && echo true || echo false) oauth_expected_prefix=$(case "$TOK" in sk-ant-oat01-*) echo true;; *) echo false;; esac)"
+            echo "- conflicting_env_present: ANTHROPIC_API_KEY_secret=$ANTHROPIC_API_KEY_SET ANTHROPIC_API_KEY_env=$([ -n "${ANTHROPIC_API_KEY:-}" ] && echo true || echo false) ANTHROPIC_AUTH_TOKEN=$([ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] && echo true || echo false) ANTHROPIC_BASE_URL=$([ -n "${ANTHROPIC_BASE_URL:-}" ] && echo true || echo false) USE_BEDROCK=$([ -n "${CLAUDE_CODE_USE_BEDROCK:-}" ] && echo true || echo false) USE_VERTEX=$([ -n "${CLAUDE_CODE_USE_VERTEX:-}" ] && echo true || echo false)"
+            echo "- settings_json_valid=$(b jq -e . .claude/settings.json) sandbox_failIfUnavailable_set=$(jq -e '.sandbox | has("failIfUnavailable")' .claude/settings.json 2>/dev/null || echo false) top_level_keys=$(jq -r 'keys|join(",")' .claude/settings.json 2>/dev/null | tr -cd 'A-Za-z,')"
+            echo "- note: settings 'schema validity' here = JSON parse + key list; the CLI is the real schema validator (see stage A/E results)."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -n "$TOK" ] || { echo "oauth input empty; stopping" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+
+  baseline:
+    # Stage A (clean Action baseline) then, only if A fails, the headless CLI control with the same token and CLI binary.
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: pes-claude
+    outputs:
+      a_passed: ${{ steps.sA.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Clean workspace (no repo-local settings, skills, hooks, MCP, memory files)
+        run: rm -rf .claude .mcp.json CLAUDE.md AGENTS.md .github/workflows-disabled
+
+      - name: Stage A - Action run
+        id: sA
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (pinned; Claude Code 2.1.337, SDK 0.3.337)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: "Reply with exactly PES_DIAGNOSTIC_OK. Do not use tools."
+          claude_args: --setting-sources user --max-turns 1 --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Task"
+      - name: Stage A - sanitized metadata
+        id: mA
+        if: always() && steps.sA.outcome != 'skipped'
+        env:
+          EXEC: ${{ steps.sA.outputs.execution_file }}
+        run: |
+          f="${EXEC:-$RUNNER_TEMP/claude-execution-output.json}"
+          node scripts/s2-sanitize.mjs --variant A --file "$f" --cc-version "$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" --model "default" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$f"
+
+      - name: Stage C0 - headless CLI control (only if A failed)
+        id: cli
+        if: always() && steps.sA.outcome == 'failure'
+        continue-on-error: true
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set +e
+          command -v claude >/dev/null || export PATH="$HOME/.local/bin:$PATH"
+          if ! command -v claude >/dev/null; then echo "variant=CLI cli_binary_found=false class=no-binary" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/cliwork" && cd "$RUNNER_TEMP/cliwork" || exit 1
+          env -i HOME="$HOME" PATH="$PATH" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" \
+            claude -p "Reply with exactly PES_DIAGNOSTIC_OK. Do not use tools." --output-format json --max-turns 1 --setting-sources user --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Task" \
+            > "$RUNNER_TEMP/cli.json" 2> "$RUNNER_TEMP/cli.err"
+          rc=$?
+          cd "$GITHUB_WORKSPACE"
+          node scripts/s2-sanitize.mjs --variant CLI --file "$RUNNER_TEMP/cli.json" --stderr "$RUNNER_TEMP/cli.err" --cc-version "$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "cli_exit_code=$rc" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/cli.json" "$RUNNER_TEMP/cli.err"
+          [ "$rc" -eq 0 ]
+      - name: Apply decision rule
+        if: always()
+        env:
+          A: ${{ steps.sA.outcome }}
+          CLI: ${{ steps.cli.outcome }}
+        run: |
+          {
+            echo "### Decision"
+            case "$A/$CLI" in
+              success/*) echo "A passed: Action baseline authenticates. Continue the ladder (B..E) to find the production-config boundary." ;;
+              failure/success) echo "A failed, CLI passed: Action/SDK-specific problem. Move to the supported headless claude -p path; do not keep repairing the vendor integration." ;;
+              failure/failure) echo "A and CLI both failed: shared auth/entitlement/model/environment problem. If class=authentication, escalate to Anthropic support and keep an attended fallback. S2 stays blocked, not disproven." ;;
+              *) echo "Inconclusive ($A/$CLI)." ;;
+            esac
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  ladder:
+    needs: baseline
+    if: needs.baseline.outputs.a_passed == 'true' && inputs.max_stage != 'A'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: pes-claude
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build settings variants, then remove repo-local config from the workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/v"
+          S=.claude/settings.json
+          jq '{permissions: .permissions}' "$S" > "$RUNNER_TEMP/v/C.json"
+          jq '{permissions: .permissions, sandbox: (.sandbox | del(.credentials))}' "$S" > "$RUNNER_TEMP/v/D.json"
+          cp "$S" "$RUNNER_TEMP/v/E.json"
+          jq '.sandbox.network.allowedDomains += ["api.anthropic.com"]' "$S" > "$RUNNER_TEMP/v/F.json"
+          rm -rf .claude .mcp.json CLAUDE.md AGENTS.md
+
+      - name: Stage B - Action run
+        id: sB
+        if: always() && contains('BCDEF', inputs.max_stage)
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (pinned; Claude Code 2.1.337, SDK 0.3.337)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: "Reply with exactly PES_DIAGNOSTIC_OK. Do not use tools."
+          claude_args: --setting-sources user --max-turns 1 --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Task" --model claude-opus-5-5
+      - name: Stage B - sanitized metadata
+        id: mB
+        if: always() && steps.sB.outcome != 'skipped'
+        env:
+          EXEC: ${{ steps.sB.outputs.execution_file }}
+        run: |
+          f="${EXEC:-$RUNNER_TEMP/claude-execution-output.json}"
+          node scripts/s2-sanitize.mjs --variant B --file "$f" --cc-version "$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" --model "claude-opus-5-5" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$f"
+
+
+      - name: Stage C - Action run
+        id: sC
+        if: always() && steps.sB.outcome == 'success' && contains('CDEF', inputs.max_stage)
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (pinned; Claude Code 2.1.337, SDK 0.3.337)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: "Reply with exactly PES_DIAGNOSTIC_OK. Do not use tools."
+          settings: ${{ runner.temp }}/v/C.json
+          claude_args: --setting-sources user --max-turns 1 --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Task" --model claude-opus-5-5
+      - name: Stage C - sanitized metadata
+        id: mC
+        if: always() && steps.sC.outcome != 'skipped'
+        env:
+          EXEC: ${{ steps.sC.outputs.execution_file }}
+        run: |
+          f="${EXEC:-$RUNNER_TEMP/claude-execution-output.json}"
+          node scripts/s2-sanitize.mjs --variant C --file "$f" --cc-version "$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" --model "claude-opus-5-5" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$f"
+
+
+      - name: Stage D - Action run
+        id: sD
+        if: always() && steps.sC.outcome == 'success' && contains('DEF', inputs.max_stage)
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (pinned; Claude Code 2.1.337, SDK 0.3.337)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: "Reply with exactly PES_DIAGNOSTIC_OK. Do not use tools."
+          settings: ${{ runner.temp }}/v/D.json
+          claude_args: --setting-sources user --max-turns 1 --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Task" --model claude-opus-5-5
+      - name: Stage D - sanitized metadata
+        id: mD
+        if: always() && steps.sD.outcome != 'skipped'
+        env:
+          EXEC: ${{ steps.sD.outputs.execution_file }}
+        run: |
+          f="${EXEC:-$RUNNER_TEMP/claude-execution-output.json}"
+          node scripts/s2-sanitize.mjs --variant D --file "$f" --cc-version "$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" --model "claude-opus-5-5" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$f"
+
+
+      - name: Stage E - Action run
+        id: sE
+        if: always() && steps.sD.outcome == 'success' && contains('EF', inputs.max_stage)
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (pinned; Claude Code 2.1.337, SDK 0.3.337)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: "Reply with exactly PES_DIAGNOSTIC_OK. Do not use tools."
+          settings: ${{ runner.temp }}/v/E.json
+          claude_args: --setting-sources user --max-turns 1 --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Task" --model claude-opus-5-5
+      - name: Stage E - sanitized metadata
+        id: mE
+        if: always() && steps.sE.outcome != 'skipped'
+        env:
+          EXEC: ${{ steps.sE.outputs.execution_file }}
+        run: |
+          f="${EXEC:-$RUNNER_TEMP/claude-execution-output.json}"
+          node scripts/s2-sanitize.mjs --variant E --file "$f" --cc-version "$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" --model "claude-opus-5-5" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$f"
+
+
+      - name: Stage F - Action run
+        id: sF
+        if: always() && steps.sE.outcome == 'success' && inputs.max_stage == 'F'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (pinned; Claude Code 2.1.337, SDK 0.3.337)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: "Reply with exactly PES_DIAGNOSTIC_OK. Do not use tools."
+          settings: ${{ runner.temp }}/v/F.json
+          claude_args: --setting-sources user --max-turns 1 --disallowedTools "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,Task" --model claude-opus-5-5
+      - name: Stage F - sanitized metadata
+        id: mF
+        if: always() && steps.sF.outcome != 'skipped'
+        env:
+          EXEC: ${{ steps.sF.outputs.execution_file }}
+        run: |
+          f="${EXEC:-$RUNNER_TEMP/claude-execution-output.json}"
+          node scripts/s2-sanitize.mjs --variant F --file "$f" --cc-version "$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" --model "claude-opus-5-5" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$f"
+
+      - name: Ladder boundary
+        if: always()
+        env:
+          B: ${{ steps.sB.outcome }}
+          C: ${{ steps.sC.outcome }}
+          D: ${{ steps.sD.outcome }}
+          E: ${{ steps.sE.outcome }}
+          F: ${{ steps.sF.outcome }}
+        run: |
+          echo "### Ladder: B=$B C=$C D=$D E=$E F=$F (first 'failure' is the boundary; 'skipped' = not reached or not requested)" | tee -a "$GITHUB_STEP_SUMMARY"

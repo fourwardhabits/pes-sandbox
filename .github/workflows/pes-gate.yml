@@ -13,6 +13,7 @@ on:
     types: [completed]
 permissions:
   contents: read
+  actions: read
   pull-requests: read
   issues: read
   checks: write
@@ -25,6 +26,8 @@ jobs:
     if: github.event_name != 'issue_comment' || github.event.issue.pull_request
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    # Dedicated verification App credentials live ONLY in this environment (restrict it to main). Candidate code never runs here.
+    environment: pes-verifier
     steps:
       - name: Check out trusted policy from the default branch only
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,8 +38,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+      - name: Mint verification App token (checks:write only; skipped until the App is configured)
+        id: verifier
+        if: ${{ vars.PES_VERIFIER_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PES_VERIFIER_CLIENT_ID }}
+          private-key: ${{ secrets.PES_VERIFIER_PRIVATE_KEY }}
+          permission-checks: write
       - name: Evaluate
         env:
+          PES_VERIFIER_TOKEN: ${{ steps.verifier.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
           PES_PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
           PES_FOUNDER_LOGIN: ${{ vars.PES_FOUNDER_LOGIN }}

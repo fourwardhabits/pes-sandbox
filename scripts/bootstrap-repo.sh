@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bootstrap-repo.sh — one-time repository setup for the PES sandbox: labels + the two branch rulesets.
 #
-# Usage:   scripts/bootstrap-repo.sh --repo OWNER/NAME [--dry-run]
+# Usage:   scripts/bootstrap-repo.sh --repo OWNER/NAME [--dry-run] [--verifier-app-id NUMERIC_APP_ID]
 #
 # - Requires an authenticated GitHub CLI (`gh auth status`) whose account can administer the repository.
 #   The script never reads, prints or stores a token; `gh` handles authentication itself.
@@ -18,10 +18,12 @@ set -euo pipefail
 
 REPO=""
 DRY=0
+VERIFIER_APP_ID=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="${2:-}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
+    --verifier-app-id) VERIFIER_APP_ID="${2:-}"; shift 2 ;;
     -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -29,6 +31,10 @@ done
 
 if ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
   echo "error: --repo OWNER/NAME is required" >&2; exit 2
+fi
+
+if [ -n "$VERIFIER_APP_ID" ] && ! [[ "$VERIFIER_APP_ID" =~ ^[0-9]+$ ]]; then
+  echo "error: --verifier-app-id must be the numeric App ID (not the client ID)" >&2; exit 2
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -84,6 +90,9 @@ fi
 for file in "${RULESETS[@]}"; do
   rs_name="$(jq -r '.name' "$file")"
   jq -e '.name and .target and .enforcement and .rules' "$file" >/dev/null || { echo "error: invalid ruleset file $file" >&2; exit 1; }
+  if [ -n "$VERIFIER_APP_ID" ]; then  # bind ONLY pes-gate to the verification App; ci-* stay on GitHub Actions
+    tmp="$(mktemp)"; jq --argjson a "$VERIFIER_APP_ID" '(.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.context=="pes-gate") | .integration_id) = $a' "$file" > "$tmp"; file="$tmp"
+  fi
   if [ "$DRY" = 1 ]; then
     say "upsert ruleset '$rs_name' from $(basename "$file") (POST if absent, PUT if a ruleset with this name exists)"
     continue
