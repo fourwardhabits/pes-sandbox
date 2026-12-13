@@ -12,6 +12,7 @@ test("title-cases unknown kebab-case fan ids", () => {
   assert.equal(lineLabel("all-pungs"), "All Pungs");
   assert.equal(lineLabel("zimo"), "Zimo");
   assert.equal(lineLabel("unknown-id"), "Unknown Id");
+  assert.equal(lineLabel("constructor"), "Constructor");
 });
 
 test("renders total for plural fan counts", () => {
